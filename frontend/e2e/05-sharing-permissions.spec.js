@@ -176,3 +176,148 @@ test.describe('Sharing & User-to-User Permission Matrix', () => {
     await adminCtx.close()
   })
 })
+
+test.describe('Media Secret Edit & Attachment Security', () => {
+  let mediaSecretName = null
+  let adminFileUrl = null
+  let adminPrivateFileUrl = null
+  let editUser = null
+
+  test.beforeAll(async ({ browser }) => {
+    const adminCtx = await browser.newContext({ storageState: ADMIN_AUTH_FILE })
+    const page = await adminCtx.newPage()
+    await page.goto('/vault')
+    const csrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
+
+    editUser = await createEphemeralVaultUser(adminCtx, csrf, 'media_edit')
+
+    // 1. Admin uploads a file for the Media secret
+    const up1 = await adminCtx.request.post('/api/method/frappe_vault.api.secrets.upload_file', {
+      headers: { 'X-Frappe-CSRF-Token': csrf },
+      multipart: {
+        file: {
+          name: `admin_media_${Date.now()}.txt`,
+          mimeType: 'text/plain',
+          buffer: Buffer.from('Admin media attachment content'),
+        },
+      },
+    })
+    expect(up1.ok()).toBeTruthy()
+    adminFileUrl = (await up1.json()).message?.file_url
+    expect(adminFileUrl).toBeTruthy()
+
+    // 2. Admin uploads a separate private file NOT attached to the shared secret
+    const up2 = await adminCtx.request.post('/api/method/frappe_vault.api.secrets.upload_file', {
+      headers: { 'X-Frappe-CSRF-Token': csrf },
+      multipart: {
+        file: {
+          name: `admin_private_${Date.now()}.txt`,
+          mimeType: 'text/plain',
+          buffer: Buffer.from('Admin confidential file'),
+        },
+      },
+    })
+    expect(up2.ok()).toBeTruthy()
+    adminPrivateFileUrl = (await up2.json()).message?.file_url
+    expect(adminPrivateFileUrl).toBeTruthy()
+
+    // 3. Admin creates Media secret and shares it with editUser as Edit
+    const s = await adminCtx.request.post('/api/method/frappe_vault.api.secrets.create', {
+      headers: { 'X-Frappe-CSRF-Token': csrf },
+      data: {
+        title: `E2E Media Secret ${Date.now()}`,
+        secret_type: 'Media',
+        attachment: JSON.stringify([adminFileUrl]),
+      },
+    })
+    expect(s.ok()).toBeTruthy()
+    mediaSecretName = (await s.json()).message?.name
+
+    const sh = await adminCtx.request.post('/api/method/frappe_vault.api.sharing.share', {
+      headers: { 'X-Frappe-CSRF-Token': csrf },
+      data: {
+        shared_name: mediaSecretName,
+        shared_doctype: 'Vault Secret',
+        share_type: 'User',
+        user: editUser.email,
+        permission_level: 'Edit',
+      },
+    })
+    expect(sh.ok()).toBeTruthy()
+
+    await adminCtx.close()
+  })
+
+  test.afterAll(async ({ browser }) => {
+    const adminCtx = await browser.newContext({ storageState: ADMIN_AUTH_FILE })
+    const page = await adminCtx.newPage()
+    await page.goto('/vault')
+    const csrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
+
+    if (mediaSecretName) {
+      await adminCtx.request.post('/api/method/frappe_vault.api.secrets.delete', {
+        headers: { 'X-Frappe-CSRF-Token': csrf },
+        data: { name: mediaSecretName },
+      })
+    }
+    await deleteEphemeralVaultUser(adminCtx, csrf, editUser)
+    await adminCtx.close()
+  })
+
+  test('Edit user can update title, add own media, is blocked from linking other private files and deleting secret', async ({ browser }) => {
+    const userCtx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+    await userCtx.request.post('/api/method/login', { data: { usr: editUser.email, pwd: editUser.password } })
+    const page = await userCtx.newPage()
+    await page.goto(`/vault/secrets/${mediaSecretName}`)
+    const userCsrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
+
+    // 1. Edit title in Chrome UI while keeping Admin's existing attachment intact -> must succeed
+    const updatedTitle = `E2E Media Updated ${Date.now()}`
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page.locator('input[type="text"]').first().fill(updatedTitle)
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByText(updatedTitle)).toBeVisible()
+
+    // 2. Upload and add a new Media file owned by Edit user -> must succeed
+    const upUser = await userCtx.request.post('/api/method/frappe_vault.api.secrets.upload_file', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      multipart: {
+        file: {
+          name: `user_media_${Date.now()}.txt`,
+          mimeType: 'text/plain',
+          buffer: Buffer.from('User added attachment'),
+        },
+      },
+    })
+    expect(upUser.ok()).toBeTruthy()
+    const userFileUrl = (await upUser.json()).message?.file_url
+
+    const addMedia = await userCtx.request.post('/api/method/frappe_vault.api.secrets.update', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: {
+        name: mediaSecretName,
+        attachment: JSON.stringify([adminFileUrl, userFileUrl]),
+      },
+    })
+    expect(addMedia.ok(), 'Edit user should be able to add their own uploaded Media file').toBeTruthy()
+
+    // 3. Try to link Admin's unrelated private file -> must be blocked (403)
+    const hijackFile = await userCtx.request.post('/api/method/frappe_vault.api.secrets.update', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: {
+        name: mediaSecretName,
+        attachment: JSON.stringify([adminFileUrl, adminPrivateFileUrl]),
+      },
+    })
+    expect(hijackFile.status()).toBe(403)
+
+    // 4. Try to delete the Media secret -> must be blocked (403)
+    const delSecret = await userCtx.request.post('/api/method/frappe_vault.api.secrets.delete', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: { name: mediaSecretName },
+    })
+    expect(delSecret.status()).toBe(403)
+
+    await userCtx.close()
+  })
+})
