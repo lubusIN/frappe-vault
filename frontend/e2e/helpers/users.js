@@ -30,7 +30,23 @@ export async function createEphemeralVaultUser(ctx, csrf, prefix = 'user') {
  */
 export async function deleteEphemeralVaultUser(ctx, csrf, userInfo) {
   if (!userInfo?.created || !userInfo?.email) return
-  await ctx.request.delete(`/api/resource/User/${encodeURIComponent(userInfo.email)}`, {
+  const encodedEmail = encodeURIComponent(userInfo.email)
+  const res = await ctx.request.delete(`/api/resource/User/${encodedEmail}`, {
     headers: { 'X-Frappe-CSRF-Token': csrf },
   })
+  if (res.status() === 417) {
+    // Frappe blocks deleting Users linked to Vault Audit Logs; disable the ephemeral account instead
+    const disableRes = await ctx.request.put(`/api/resource/User/${encodedEmail}`, {
+      headers: { 'X-Frappe-CSRF-Token': csrf },
+      data: { enabled: 0 },
+    })
+    const disableBody = await disableRes.text()
+    expect(
+      disableRes.ok(),
+      `Failed to disable ephemeral test user (${disableRes.status()}): ${disableBody}`
+    ).toBeTruthy()
+    return
+  }
+  const body = await res.text()
+  expect(res.ok(), `Failed to delete ephemeral test user (${res.status()}): ${body}`).toBeTruthy()
 }
