@@ -439,23 +439,30 @@ def _link_attachments(doc):
     is_admin = user == "Administrator" or "Vault Admin" in roles or "System Manager" in roles
 
     for url in urls:
-        file_doc = frappe.db.get_value(
+        file_docs = frappe.get_all(
             "File",
-            {"file_url": url},
-            ["name", "owner", "attached_to_doctype", "attached_to_name"],
-            as_dict=True,
+            filters={"file_url": url},
+            fields=["name", "owner", "attached_to_doctype", "attached_to_name"],
         )
-        if not file_doc:
+        if not file_docs:
             continue
 
-        is_already_linked = (
-            file_doc.attached_to_doctype == "Vault Secret" and file_doc.attached_to_name == doc.name
+        already_linked = next(
+            (
+                f
+                for f in file_docs
+                if f.attached_to_doctype == "Vault Secret" and f.attached_to_name == doc.name
+            ),
+            None,
         )
-        if is_already_linked:
+        if already_linked:
             continue
 
-        is_owner = file_doc.owner == user or is_admin
-        if not is_owner or file_doc.attached_to_doctype:
+        eligible_file = next(
+            (f for f in file_docs if not f.attached_to_doctype and (is_admin or f.owner == user)),
+            None,
+        )
+        if not eligible_file:
             frappe.throw(
                 _("You are not permitted to link this file to a secret"),
                 frappe.PermissionError,
@@ -463,7 +470,7 @@ def _link_attachments(doc):
 
         frappe.db.set_value(
             "File",
-            file_doc.name,
+            eligible_file.name,
             {"attached_to_doctype": "Vault Secret", "attached_to_name": doc.name},
             update_modified=False,
         )
@@ -709,20 +716,22 @@ def bulk_move(secret_names: list, target_folder: str) -> dict:
 def get_vault_stats(user: str | None = None) -> dict:
     """Get dashboard statistics for a specific user or current user."""
     session_user = frappe.session.user
-    user_roles = frappe.get_roles(session_user)
+    session_roles = frappe.get_roles(session_user)
     is_admin = (
-        session_user == "Administrator" or "Vault Admin" in user_roles or "System Manager" in user_roles
+        session_user == "Administrator" or "Vault Admin" in session_roles or "System Manager" in session_roles
     )
 
     # Prevent metadata IDOR: non-admins cannot query stats for other users
-    if not is_admin or not user:
-        user = session_user
+    requested_user = user if (is_admin and user) else None
+    user = requested_user or session_user
+    use_global_view = is_admin and not requested_user
 
-    if is_admin:
+    if use_global_view:
         permitted_secrets = frappe.get_all(
             "Vault Secret", fields=["name", "password_strength", "secret_type"], limit=0
         )
     else:
+        user_roles = frappe.get_roles(user)
         owned = frappe.get_all(
             "Vault Secret",
             filters={"owner": user},

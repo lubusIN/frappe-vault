@@ -91,4 +91,3 @@ export function normalizeFolderParent(value) {
   }
   return String(value)
 }
-

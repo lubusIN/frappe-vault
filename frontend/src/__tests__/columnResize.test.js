@@ -28,4 +28,3 @@ describe('useColumnResize Composable', () => {
     expect(updatedCols.find(c => c.key === 'folder').width).toBe('150px')
   })
 })
-

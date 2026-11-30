@@ -105,4 +105,3 @@ describe('Activity & Audit Log Utilities', () => {
     })
   })
 })
-

@@ -56,4 +56,3 @@ describe('Secret Fields Configuration', () => {
     expect(privateKey.mono).toBe(true)
   })
 })
-

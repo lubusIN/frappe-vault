@@ -72,4 +72,3 @@ describe('EmailTemplateForm.vue Component Tests', () => {
     expect(wrapper.find('.frappe-text-editor').exists()).toBe(false)
   })
 })
-

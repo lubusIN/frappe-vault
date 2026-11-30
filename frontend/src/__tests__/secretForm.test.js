@@ -39,4 +39,3 @@ describe('Secret Form Utilities & Validations', () => {
     })
   })
 })
-

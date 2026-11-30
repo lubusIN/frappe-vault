@@ -76,4 +76,3 @@ describe('Attachment Utilities', () => {
     })
   })
 })
-

@@ -107,4 +107,3 @@ export const toast = {
   success: vi.fn(),
   error: vi.fn(),
 }
-
