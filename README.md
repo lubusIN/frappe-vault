@@ -105,7 +105,7 @@ Explore more open-source tools we're building for the Frappe ecosystem:
     </td>
     <td width="50%" valign="top">
       <a href="https://github.com/lubusIN/frappe-playground">
-        <img src="https://raw.githubusercontent.com/lubusIN/frappe-playground/main/.github/logo.svg" alt="Frappe Playground" height="60">
+        <img src="https://raw.githubusercontent.com/lubusIN/frappe-playground/main/.github/assets/logo.svg" alt="Frappe Playground" height="60">
       </a>
       <br>
       Run Frappe entirely in your browser.
