@@ -31,10 +31,13 @@ test.describe('API Security Boundaries (Guest Context)', () => {
   })
 })
 
-test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
+test.describe('Security & Permission Boundaries (Vault User)', () => {
   let adminUnsharedSecret = null
   let adminSharedSecret = null
+  let adminExtraSecret = null
+  let shareName = null
   let testUser = null
+  let nonVaultUser = null
 
   test.beforeAll(async ({ browser }) => {
     const adminCtx = await browser.newContext({ storageState: ADMIN_AUTH_FILE })
@@ -42,10 +45,22 @@ test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
     await page.goto('/vault')
     const csrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
 
-    // 1. Create ephemeral test Vault User owned by this test run
     testUser = await createEphemeralVaultUser(adminCtx, csrf, 'sec')
 
-    // 2. Create an unshared Admin secret (attacker must not read or link)
+    const nonVaultEmail = `e2e_nonvault_${Date.now()}_${Math.floor(Math.random() * 1000)}@example.com`
+    const nvRes = await adminCtx.request.post('/api/resource/User', {
+      headers: { 'X-Frappe-CSRF-Token': csrf },
+      data: {
+        email: nonVaultEmail,
+        first_name: 'E2E NonVault',
+        enabled: 1,
+        user_type: 'Website User',
+        send_welcome_email: 0,
+      },
+    })
+    expect(nvRes.ok(), `Failed to create non-Vault test user: ${nvRes.status()}`).toBeTruthy()
+    nonVaultUser = { email: nonVaultEmail, created: true }
+
     const s1 = await adminCtx.request.post('/api/method/frappe_vault.api.secrets.create', {
       headers: { 'X-Frappe-CSRF-Token': csrf },
       data: {
@@ -57,7 +72,6 @@ test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
     expect(s1.ok()).toBeTruthy()
     adminUnsharedSecret = (await s1.json()).message?.name
 
-    // 3. Create a shared Admin secret with TOTP (shared as View Only)
     const s2 = await adminCtx.request.post('/api/method/frappe_vault.api.secrets.create', {
       headers: { 'X-Frappe-CSRF-Token': csrf },
       data: {
@@ -82,6 +96,7 @@ test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
       },
     })
     expect(shareRes.ok()).toBeTruthy()
+    shareName = (await shareRes.json()).message?.name
 
     await adminCtx.close()
   })
@@ -92,23 +107,20 @@ test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
     await page.goto('/vault')
     const csrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
 
-    if (adminUnsharedSecret) {
-      await adminCtx.request.post('/api/method/frappe_vault.api.secrets.delete', {
-        headers: { 'X-Frappe-CSRF-Token': csrf },
-        data: { name: adminUnsharedSecret },
-      })
-    }
-    if (adminSharedSecret) {
-      await adminCtx.request.post('/api/method/frappe_vault.api.secrets.delete', {
-        headers: { 'X-Frappe-CSRF-Token': csrf },
-        data: { name: adminSharedSecret },
-      })
+    for (const name of [adminExtraSecret, adminUnsharedSecret, adminSharedSecret]) {
+      if (name) {
+        await adminCtx.request.post('/api/method/frappe_vault.api.secrets.delete', {
+          headers: { 'X-Frappe-CSRF-Token': csrf },
+          data: { name },
+        })
+      }
     }
     await deleteEphemeralVaultUser(adminCtx, csrf, testUser)
+    await deleteEphemeralVaultUser(adminCtx, csrf, nonVaultUser)
     await adminCtx.close()
   })
 
-  test('blocks REST privilege escalation, demo clear, and masks TOTP seed in UI for View Only user', async ({ browser }) => {
+  test('blocks REST privilege escalation, demo clear, log cleanup, and masks TOTP seed for View Only user', async ({ browser }) => {
     const userCtx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
     const loginRes = await userCtx.request.post('/api/method/login', {
       data: { usr: testUser.email, pwd: testUser.password },
@@ -119,18 +131,15 @@ test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
     await page.goto(`/vault/secrets/${adminSharedSecret}`)
     const userCsrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
 
-    // --- UI Check 1: View Only hides TOTP Reveal/Copy buttons, keeps Clock button ---
     await expect(page.getByText('TOTP Secret (2FA)')).toBeVisible()
     await expect(page.getByTitle('Get TOTP Code')).toBeVisible()
     await expect(page.getByTitle('Reveal TOTP Secret (2FA)')).toHaveCount(0)
     await expect(page.getByTitle('Copy TOTP Secret (2FA)')).toHaveCount(0)
 
-    // --- UI Check 2: Revealing Password keeps TOTP Secret (2FA) row visible ---
     await page.getByTitle('Reveal Password').click()
     await expect(page.getByText('SharedPassword!99')).toBeVisible()
     await expect(page.getByText('TOTP Secret (2FA)')).toBeVisible()
 
-    // --- API Security Check 1: Direct POST /api/resource/Vault Share blocked ---
     const selfShare = await userCtx.request.post('/api/resource/Vault Share', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
       data: {
@@ -143,35 +152,133 @@ test.describe('v1.2.2 Security & Permission Boundaries (Vault User)', () => {
     })
     expect(selfShare.status()).toBe(403)
 
-    // --- API Security Check 2: Direct POST /api/resource/Vault One Time Link blocked ---
     const otlHack = await userCtx.request.post('/api/resource/Vault One Time Link', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
       data: { secret: adminUnsharedSecret, max_views: 100 },
     })
     expect(otlHack.status()).toBe(403)
 
-    // --- API Security Check 3: clear_demo_data blocked for Vault User ---
     const demoClear = await userCtx.request.post('/api/method/frappe_vault.api.demo.clear_demo_data', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
     })
     expect(demoClear.status()).toBe(403)
 
-    // --- API Security Check 4: cleanup_old_logs blocked for Vault User ---
     const logCleanup = await userCtx.request.post(
       '/api/method/frappe_vault.background_jobs.log_cleanup.cleanup_old_logs',
-      { headers: { 'X-Frappe-CSRF-Token': userCsrf } }
+      { headers: { 'X-Frappe-CSRF-Token': userCsrf } },
     )
     expect(logCleanup.status()).toBe(403)
 
-    // --- API Security Check 5: Decrypt returns totp_secret: null for View Only ---
     const decryptRes = await userCtx.request.post('/api/method/frappe_vault.api.secrets.decrypt', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
       data: { name: adminSharedSecret },
     })
     expect(decryptRes.ok()).toBeTruthy()
-    const decryptBody = await decryptRes.json()
-    expect(decryptBody.message?.decrypted?.totp_secret).toBeNull()
+    expect((await decryptRes.json()).message?.decrypted?.totp_secret).toBeNull()
 
     await userCtx.close()
+  })
+
+  test('revokes one-time links on unshare, scopes get_user_info and dashboard counts, and rejects invalid invite keys', async ({ browser }) => {
+    const adminCtx = await browser.newContext({ storageState: ADMIN_AUTH_FILE })
+    const adminPage = await adminCtx.newPage()
+    await adminPage.goto('/vault')
+    const adminCsrf = await adminPage.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
+
+    const userCtx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+    const loginRes = await userCtx.request.post('/api/method/login', {
+      data: { usr: testUser.email, pwd: testUser.password },
+    })
+    expect(loginRes.ok()).toBeTruthy()
+
+    const userPage = await userCtx.newPage()
+    await userPage.goto('/vault')
+    const userCsrf = await userPage.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
+
+    // 1. User creates OTL -> Admin unshares -> OTL becomes invalid
+    const linkRes = await userCtx.request.post('/api/method/frappe_vault.api.sharing.create_one_time_link', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: { secret_name: adminSharedSecret, max_views: 5 },
+    })
+    expect(linkRes.ok()).toBeTruthy()
+    const linkData = (await linkRes.json()).message
+    expect(linkData?.token).toBeTruthy()
+
+    const unshareRes = await adminCtx.request.post('/api/method/frappe_vault.api.sharing.unshare', {
+      headers: { 'X-Frappe-CSRF-Token': adminCsrf },
+      data: { share_name: shareName },
+    })
+    expect(unshareRes.ok()).toBeTruthy()
+
+    const guestCtx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+    const consumeRes = await guestCtx.request.post('/api/method/frappe_vault.api.sharing.consume_link', {
+      data: { token: linkData.token },
+    })
+    const consumeBody = await consumeRes.json()
+    expect(consumeBody.message?.error || consumeRes.status() >= 400).toBeTruthy()
+    await guestCtx.close()
+
+    // 2. get_user_info scopes users, omits user_type, and handles bad input safely
+    const infoRes = await userCtx.request.post('/api/method/frappe_vault.api.session.get_user_info', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: { users: JSON.stringify([testUser.email, nonVaultUser.email]) },
+    })
+    expect(infoRes.ok()).toBeTruthy()
+    const infoList = (await infoRes.json()).message || []
+    const names = infoList.map(u => u.name)
+    expect(names).toContain(testUser.email)
+    expect(names).not.toContain(nonVaultUser.email)
+    for (const u of infoList) {
+      expect(u).not.toHaveProperty('user_type')
+    }
+
+    const badInfoRes = await userCtx.request.post('/api/method/frappe_vault.api.session.get_user_info', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: { users: JSON.stringify(123) },
+    })
+    expect(badInfoRes.ok()).toBeTruthy()
+    expect((await badInfoRes.json()).message).toEqual([])
+
+    // 3. get_chart(total_secrets) does not leak other users' counts
+    const today = new Date().toISOString().slice(0, 10)
+    const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
+    const beforeRes = await userCtx.request.post('/api/method/frappe_vault.api.dashboard.get_chart', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: today },
+    })
+    expect(beforeRes.ok()).toBeTruthy()
+    const beforeChart = (await beforeRes.json()).message
+    expect(typeof beforeChart?.value).toBe('number')
+    expect(typeof beforeChart?.tooltip).toBe('string')
+
+    const extraRes = await adminCtx.request.post('/api/method/frappe_vault.api.secrets.create', {
+      headers: { 'X-Frappe-CSRF-Token': adminCsrf },
+      data: {
+        title: `E2E Admin Hidden ${Date.now()}`,
+        secret_type: 'Password',
+        password: 'HiddenFromUser!2026',
+      },
+    })
+    expect(extraRes.ok()).toBeTruthy()
+    adminExtraSecret = (await extraRes.json()).message?.name
+
+    const afterRes = await userCtx.request.post('/api/method/frappe_vault.api.dashboard.get_chart', {
+      headers: { 'X-Frappe-CSRF-Token': userCsrf },
+      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: today },
+    })
+    expect(afterRes.ok()).toBeTruthy()
+    const afterChart = (await afterRes.json()).message
+    expect(typeof afterChart?.value).toBe('number')
+    expect(typeof afterChart?.tooltip).toBe('string')
+
+    expect(afterChart.value).toBe(beforeChart.value)
+    expect(afterChart.tooltip).toBe(beforeChart.tooltip)
+
+    // 4. accept_invitation rejects invalid/plaintext keys
+    const invRes = await userCtx.request.get('/api/method/frappe_vault.api.user.accept_invitation?key=invalid-key')
+    expect(invRes.status()).toBeGreaterThanOrEqual(400)
+
+    await userCtx.close()
+    await adminCtx.close()
   })
 })
