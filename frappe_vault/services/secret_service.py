@@ -498,6 +498,9 @@ def create_secret(data: dict) -> dict:
     if "url" in data:
         data["url"] = sanitize_url(data["url"])
 
+    if "expires_on" in data and not data["expires_on"]:
+        data["expires_on"] = None
+
     doc = frappe.get_doc(
         {
             "doctype": "Vault Secret",
@@ -563,6 +566,9 @@ def update_secret(name: str, data: dict) -> dict:
 
     if "url" in data:
         data["url"] = sanitize_url(data["url"])
+
+    if "expires_on" in data and not data["expires_on"]:
+        data["expires_on"] = None
 
     allowed_fields = [
         "title",

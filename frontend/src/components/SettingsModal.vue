@@ -77,6 +77,7 @@ import ProfileSettings from './Settings/Profile/ProfileSettings.vue'
 import PreferencesSettings from './Settings/Preferences/PreferencesSettings.vue'
 import EmailAccountList from './Settings/Email/EmailAccountList.vue'
 import EmailTemplateList from './Settings/Email/EmailTemplateList.vue'
+import ExpiryRemindersSettings from './Settings/ExpiryRemindersSettings.vue'
 import UsersSettings from './Settings/Users.vue'
 import InviteUsers from './Settings/InviteUsers.vue'
 
@@ -143,6 +144,11 @@ const tabs = computed(() => {
           label: 'Templates',
           icon: 'lucide-layout-template',
           component: markRaw(EmailTemplateList),
+        },
+        {
+          label: 'Expiry Reminders',
+          icon: 'lucide-bell-ring',
+          component: markRaw(ExpiryRemindersSettings),
         }
       ]
     }

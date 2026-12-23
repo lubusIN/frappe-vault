@@ -101,6 +101,8 @@
           </template>
         </div>
 
+        <FormControl label="Expiry Date" type="date" v-model="form.expires_on" description="Optional. Reminders are sent before this date." />
+
         <FormControl label="Notes" type="textarea" v-model="form.notes" :rows="3" />
       </div>
     </template>
@@ -171,7 +173,7 @@ const folderOptions = computed(() => {
 const defaultForm = () => ({
   title: '', secret_type: 'Password', folder: props.initialFolder || '', url: '', username: '', email: '',
   password: '', totp_secret: '', api_key: '', api_secret: '', ssh_private_key: '', attachment: '', notes: '', card_holder: '', card_number: '',
-  card_expiry: '', card_cvv: '', db_host: '', db_port: '', db_name: '', db_password: '',
+  card_expiry: '', card_cvv: '', db_host: '', db_port: '', db_name: '', db_password: '', expires_on: '',
 })
 
 const form = ref(defaultForm())
