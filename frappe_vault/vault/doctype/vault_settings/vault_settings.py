@@ -25,7 +25,7 @@ def parse_schedule_tokens(raw_schedule: str | None) -> list[int]:
         token = part.strip()
         if not token:
             continue
-        if not re.fullmatch(r"\d+", token):
+        if not re.fullmatch(r"[0-9]+", token):
             frappe.throw(_("Invalid reminder schedule value: {0}").format(token))
         days = int(token)
         if days > MAX_REMINDER_DAYS:

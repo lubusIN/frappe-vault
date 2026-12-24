@@ -170,7 +170,9 @@ def _send_expiry_reminder(
     )
     notification_content = f"{message}\n{dedup_marker}"
 
-    dedup_marker = f"<!-- expiry:{secret_doc.expires_on}:m{milestone if milestone is not None else days_remaining} -->"
+    dedup_marker = (
+        f"<!-- expiry:{secret_doc.expires_on}:m{milestone if milestone is not None else days_remaining} -->"
+    )
     notification_content = f"{message}\n{dedup_marker}"
 
     in_app_ok = True
@@ -216,7 +218,12 @@ def _send_expiry_reminder(
         and send_email
         and cint(frappe.db.get_single_value("Vault Settings", "enable_expiry_reminder_emails"))
     ):
-        email_recipients = [u for u in recipients if "@" in u]
+        resolved_emails = frappe.get_all(
+            "User",
+            filters={"name": ["in", list(recipients)], "enabled": 1},
+            pluck="email",
+        )
+        email_recipients = sorted({e for e in resolved_emails if e and "@" in e})
         if email_recipients:
             try:
                 from frappe.utils import formataddr
@@ -259,7 +266,7 @@ def parse_reminder_milestones() -> list[int]:
     if raw_schedule and isinstance(raw_schedule, str):
         for part in raw_schedule.split(","):
             token = part.strip()
-            if not re.fullmatch(r"\d+", token):
+            if not re.fullmatch(r"[0-9]+", token):
                 continue
             try:
                 days = int(token)
@@ -312,6 +319,20 @@ def check_secret_expiry_reminders():
     )
 
     for secret in expiring_secrets:
+        # Reload current expiry, folder & milestone state to avoid acting on stale snapshot data
+        fresh = frappe.db.get_value(
+            "Vault Secret",
+            secret.name,
+            ["folder", "expires_on", "expiry_reminder_sent_for", "expiry_reminder_milestones"],
+            as_dict=True,
+        )
+        if not fresh or not fresh.expires_on:
+            continue
+        secret.folder = fresh.folder
+        secret.expires_on = fresh.expires_on
+        secret.expiry_reminder_sent_for = fresh.expiry_reminder_sent_for
+        secret.expiry_reminder_milestones = fresh.expiry_reminder_milestones
+
         days_remaining = date_diff(secret.expires_on, current_date)
         reached = [m for m in milestones if days_remaining <= m]
         if not reached:
@@ -341,14 +362,19 @@ def check_secret_expiry_reminders():
         if not (delivery.get("in_app_ok") and delivery.get("email_ok")):
             continue
 
-        # Mark all reached milestones as sent only after successful delivery
+        # Mark all reached milestones as sent only if expires_on has not changed concurrently
         updated_sent = sorted(sent_milestones | set(reached), reverse=True)
-        frappe.db.set_value(
-            "Vault Secret",
-            secret.name,
-            {
-                "expiry_reminder_sent_for": secret.expires_on,
-                "expiry_reminder_milestones": ",".join(str(m) for m in updated_sent),
-            },
-            update_modified=False,
+        frappe.db.sql(
+            """
+            UPDATE `tabVault Secret`
+            SET expiry_reminder_sent_for = %s,
+                expiry_reminder_milestones = %s
+            WHERE name = %s AND expires_on = %s
+            """,
+            (
+                secret.expires_on,
+                ",".join(str(m) for m in updated_sent),
+                secret.name,
+                secret.expires_on,
+            ),
         )

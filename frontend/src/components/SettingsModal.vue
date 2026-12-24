@@ -156,7 +156,10 @@ const tabs = computed(() => {
 
   const user = window.frappe?.session?.user || window.frappe?.boot?.user?.name || ''
   const roles = window.frappe?.user_roles || window.frappe?.boot?.user?.roles || []
-  const isAdmin = user === 'Administrator' || roles.includes('Vault Admin')
+  const isAdmin =
+    user === 'Administrator' ||
+    roles.includes('Vault Admin') ||
+    roles.includes('System Manager')
 
   if (!isAdmin) {
     return allTabs.filter(tab => tab.label === 'User Configuration')

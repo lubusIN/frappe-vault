@@ -17,14 +17,22 @@ test.describe('Secrets CRUD (All Types, All Fields, Bookmark, TOTP & Expiry)', (
   })
 
   test.afterEach(async ({ page }) => {
-    while (createdSecrets.length > 0) {
-      const name = createdSecrets.pop()
-      if (name && csrf) {
-        await page.request.post('/api/method/frappe_vault.api.secrets.delete', {
-          headers: { 'X-Frappe-CSRF-Token': csrf },
-          data: { name },
-        })
+    const failed = []
+    const remaining = [...createdSecrets]
+    createdSecrets.length = 0
+    for (const name of remaining) {
+      if (!name || !csrf) continue
+      const res = await page.request.post('/api/method/frappe_vault.api.secrets.delete', {
+        headers: { 'X-Frappe-CSRF-Token': csrf },
+        data: { name },
+      })
+      if (!res.ok()) {
+        createdSecrets.push(name)
+        failed.push(`${name} (${res.status()})`)
       }
+    }
+    if (failed.length > 0) {
+      throw new Error(`Failed to clean up test secrets: ${failed.join(', ')}`)
     }
   })
 
@@ -327,7 +335,7 @@ test.describe('Secrets CRUD (All Types, All Fields, Bookmark, TOTP & Expiry)', (
 
     // Move >30 days out -> badge clears
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
-    const dateInput = page.getByRole('combobox', { name: 'Select date' })
+    const dateInput = page.getByRole('combobox', { name: 'Expires On' })
     await dateInput.fill(updatedExpiry)
     await dateInput.press('Enter')
     await page.getByRole('button', { name: 'Save Changes' }).click()
@@ -337,7 +345,7 @@ test.describe('Secrets CRUD (All Types, All Fields, Bookmark, TOTP & Expiry)', (
 
     // Move to today -> "Expires today" badge appears
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
-    const dateInput2 = page.getByRole('combobox', { name: 'Select date' })
+    const dateInput2 = page.getByRole('combobox', { name: 'Expires On' })
     await dateInput2.fill(todayStr)
     await dateInput2.press('Enter')
     await page.getByRole('button', { name: 'Save Changes' }).click()

@@ -195,7 +195,7 @@ test.describe('Security & Permission Boundaries (Vault User)', () => {
     await userPage.goto('/vault')
     const userCsrf = await userPage.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
 
-    // 1. User creates OTL -> Admin unshares -> OTL becomes invalid
+    // 1. User creates OTL -> Guest can consume once (with totp_secret masked) -> Admin unshares -> token rejected
     const linkRes = await userCtx.request.post('/api/method/frappe_vault.api.sharing.create_one_time_link', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
       data: { secret_name: adminSharedSecret, max_views: 5 },
@@ -204,13 +204,21 @@ test.describe('Security & Permission Boundaries (Vault User)', () => {
     const linkData = (await linkRes.json()).message
     expect(linkData?.token).toBeTruthy()
 
+    const guestCtx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+    const validConsumeRes = await guestCtx.request.post('/api/method/frappe_vault.api.sharing.consume_link', {
+      data: { token: linkData.token },
+    })
+    expect(validConsumeRes.ok()).toBeTruthy()
+    const validConsumeBody = (await validConsumeRes.json()).message
+    expect(validConsumeBody?.decrypted?.password).toBe('SharedPassword!99')
+    expect(validConsumeBody?.decrypted?.totp_secret).toBeNull()
+
     const unshareRes = await adminCtx.request.post('/api/method/frappe_vault.api.sharing.unshare', {
       headers: { 'X-Frappe-CSRF-Token': adminCsrf },
       data: { share_name: shareName },
     })
     expect(unshareRes.ok()).toBeTruthy()
 
-    const guestCtx = await browser.newContext({ storageState: { cookies: [], origins: [] } })
     const consumeRes = await guestCtx.request.post('/api/method/frappe_vault.api.sharing.consume_link', {
       data: { token: linkData.token },
     })
@@ -240,11 +248,18 @@ test.describe('Security & Permission Boundaries (Vault User)', () => {
     expect((await badInfoRes.json()).message).toEqual([])
 
     // 3. get_chart(total_secrets) does not leak other users' counts
-    const today = new Date().toISOString().slice(0, 10)
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
     const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
+    const adminBeforeRes = await adminCtx.request.post('/api/method/frappe_vault.api.dashboard.get_chart', {
+      headers: { 'X-Frappe-CSRF-Token': adminCsrf },
+      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: tomorrow },
+    })
+    expect(adminBeforeRes.ok()).toBeTruthy()
+    const adminBefore = (await adminBeforeRes.json()).message
+
     const beforeRes = await userCtx.request.post('/api/method/frappe_vault.api.dashboard.get_chart', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
-      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: today },
+      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: tomorrow },
     })
     expect(beforeRes.ok()).toBeTruthy()
     const beforeChart = (await beforeRes.json()).message
@@ -262,9 +277,17 @@ test.describe('Security & Permission Boundaries (Vault User)', () => {
     expect(extraRes.ok()).toBeTruthy()
     adminExtraSecret = (await extraRes.json()).message?.name
 
+    const adminAfterRes = await adminCtx.request.post('/api/method/frappe_vault.api.dashboard.get_chart', {
+      headers: { 'X-Frappe-CSRF-Token': adminCsrf },
+      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: tomorrow },
+    })
+    expect(adminAfterRes.ok()).toBeTruthy()
+    const adminAfter = (await adminAfterRes.json()).message
+    expect(adminAfter.value).toBeGreaterThan(adminBefore.value)
+
     const afterRes = await userCtx.request.post('/api/method/frappe_vault.api.dashboard.get_chart', {
       headers: { 'X-Frappe-CSRF-Token': userCsrf },
-      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: today },
+      data: { name: 'total_secrets', type: 'number', from_date: weekAgo, to_date: tomorrow },
     })
     expect(afterRes.ok()).toBeTruthy()
     const afterChart = (await afterRes.json()).message

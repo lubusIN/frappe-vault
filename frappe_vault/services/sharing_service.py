@@ -1075,6 +1075,8 @@ def consume_one_time_link(token: str, passphrase: str = None) -> dict:
         creator_perm = get_effective_user_permission("Vault Secret", link.secret, user=link.created_by)
         if creator_perm < 1:
             link.db_set("is_consumed", 1)
+            # Persist invalidation before throwing so the exception rollback cannot re-enable the token
+            frappe.db.commit()  # nosemgrep
             frappe.throw(_("This link has expired or been consumed"))
 
     # Get secret data

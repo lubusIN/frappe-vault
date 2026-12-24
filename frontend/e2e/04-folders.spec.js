@@ -88,6 +88,10 @@ test.describe('Folders & Nested Hierarchy (Full CRUD, Reparenting, Cascade Share
       const idx = createdFolders.indexOf(subInner)
       if (idx !== -1) createdFolders[idx] = renamedDocName
     }
+    const renamedFolderDoc = (await (await adminCtx.request.get(
+      `/api/resource/Vault Folder/${encodeURIComponent(renamedDocName)}`,
+    )).json()).data
+    expect(renamedFolderDoc?.folder_name).toBe(subInnerRenamed)
 
     // 3. Place secret inside deepest sub-inner folder
     const secretTitle = `E2E Deep Secret ${stamp}`
@@ -164,11 +168,20 @@ test.describe('Folders & Nested Hierarchy (Full CRUD, Reparenting, Cascade Share
     expect(reShareRes.ok()).toBeTruthy()
     activeShare = (await reShareRes.json()).message?.name
 
+    const canReadBeforeMove = await userCtx.request.get(
+      `/api/method/frappe_vault.api.secrets.get?name=${encodeURIComponent(deepSecret)}`,
+    )
+    expect(canReadBeforeMove.ok()).toBeTruthy()
+
     const reparentRes = await adminCtx.request.post('/api/method/frappe_vault.api.folders.update', {
       headers: { 'X-Frappe-CSRF-Token': csrf },
       data: { name: sub, parent_vault_folder: rootB },
     })
     expect(reparentRes.ok()).toBeTruthy()
+    const movedSubDoc = (await (await adminCtx.request.get(
+      `/api/resource/Vault Folder/${encodeURIComponent(sub)}`,
+    )).json()).data
+    expect(movedSubDoc?.parent_vault_folder).toBe(rootB)
 
     const canReadAfterMove = await userCtx.request.get(
       `/api/method/frappe_vault.api.secrets.get?name=${encodeURIComponent(deepSecret)}`,
@@ -191,6 +204,10 @@ test.describe('Folders & Nested Hierarchy (Full CRUD, Reparenting, Cascade Share
     })
     expect(delKeepRes.ok()).toBeTruthy()
     createdFolders.splice(createdFolders.indexOf(renamedDocName), 1)
+    const goneKeepFolder = await adminCtx.request.get(
+      `/api/resource/Vault Folder/${encodeURIComponent(renamedDocName)}`,
+    )
+    expect(goneKeepFolder.status()).toBe(404)
 
     const survivingSecret = await adminCtx.request.get(
       `/api/method/frappe_vault.api.secrets.get?name=${encodeURIComponent(deepSecret)}`,
@@ -217,9 +234,9 @@ test.describe('Folders & Nested Hierarchy (Full CRUD, Reparenting, Cascade Share
     const goneSubFolder = await adminCtx.request.get(`/api/resource/Vault Folder/${encodeURIComponent(sub)}`)
     expect(goneSubFolder.status()).toBe(404)
     const goneSubSecret = await adminCtx.request.get(
-      `/api/method/frappe_vault.api.secrets.get?name=${encodeURIComponent(subSecret)}`,
+      `/api/resource/Vault Secret/${encodeURIComponent(subSecret)}`,
     )
-    expect(goneSubSecret.status()).toBeGreaterThanOrEqual(400)
+    expect(goneSubSecret.status()).toBe(404)
 
     await adminCtx.close()
   })

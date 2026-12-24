@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import cint
 
 from frappe_vault.vault.doctype.vault_settings.vault_settings import (
+    MAX_REMINDER_DAYS,
     has_outgoing_email_account,
     parse_schedule_tokens,
 )
@@ -12,6 +13,17 @@ from frappe_vault.vault.doctype.vault_settings.vault_settings import (
 
 def _require_admin():
     frappe.only_for(["System Manager", "Vault Admin"])
+
+
+def _effective_schedule(settings) -> str:
+    raw_schedule = (settings.expiry_reminder_schedule or "").strip()
+    if raw_schedule:
+        return raw_schedule
+    fallback_days = min(cint(settings.expiry_reminder_days), MAX_REMINDER_DAYS)
+    if fallback_days > 0:
+        milestones = sorted({m for m in (fallback_days, 7, 1, 0) if m <= fallback_days}, reverse=True)
+        return ", ".join(str(m) for m in milestones)
+    return "30, 7, 1, 0"
 
 
 @frappe.whitelist()
@@ -22,7 +34,7 @@ def get_expiry_reminder_settings() -> dict:
     return {
         "disable_expiry_reminders": cint(settings.disable_expiry_reminders),
         "enable_expiry_reminder_emails": cint(settings.enable_expiry_reminder_emails),
-        "expiry_reminder_schedule": settings.expiry_reminder_schedule or "30, 7, 1, 0",
+        "expiry_reminder_schedule": _effective_schedule(settings),
         "has_outgoing_email": has_outgoing_email_account(),
     }
 
@@ -43,7 +55,7 @@ def update_expiry_reminder_settings(
         frappe.throw(_("Invalid reminder schedule format."))
 
     parsed = parse_schedule_tokens(expiry_reminder_schedule)
-    normalized_schedule = ", ".join(str(d) for d in parsed) or "30, 7, 1, 0"
+    normalized_schedule = ", ".join(str(d) for d in parsed)
 
     disable_reminders = 1 if cint(disable_expiry_reminders) else 0
     enable_emails = 1 if cint(enable_expiry_reminder_emails) else 0
@@ -61,6 +73,6 @@ def update_expiry_reminder_settings(
     return {
         "disable_expiry_reminders": cint(settings.disable_expiry_reminders),
         "enable_expiry_reminder_emails": cint(settings.enable_expiry_reminder_emails),
-        "expiry_reminder_schedule": settings.expiry_reminder_schedule,
+        "expiry_reminder_schedule": _effective_schedule(settings),
         "has_outgoing_email": has_outgoing_email_account(),
     }

@@ -47,6 +47,22 @@ test.describe('Admin Settings, Expiry Reminders & Role Isolation', () => {
   })
 
   test('Vault Admin can access admin routes and Settings tabs including Expiry Reminders', async ({ page }) => {
+    await page.goto('/vault')
+    const csrf = await page.evaluate(() => window.csrf_token || window.frappe?.csrf_token)
+
+    // Arrange email-disabled state before checking disabled default toggle
+    await page.request.post(
+      '/api/method/frappe_vault.api.settings.update_expiry_reminder_settings',
+      {
+        headers: { 'X-Frappe-CSRF-Token': csrf },
+        data: {
+          disable_expiry_reminders: 0,
+          enable_expiry_reminder_emails: 0,
+          expiry_reminder_schedule: originalSettings?.expiry_reminder_schedule || '30, 7, 1, 0',
+        },
+      },
+    )
+
     await page.goto('/vault/shares')
     await expect(page).toHaveURL(/\/vault\/shares/)
 

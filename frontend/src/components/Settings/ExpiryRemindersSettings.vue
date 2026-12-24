@@ -60,7 +60,7 @@
             Create Vault notifications for owners and shared users as secrets approach expiry.
           </p>
         </div>
-        <Switch v-model="inAppEnabled" aria-label="In-App Expiry Reminders" />
+        <Switch v-model="inAppEnabled" aria-label="In-App Expiry Reminders" :disabled="saveResource.loading" />
       </div>
 
       <!-- Email Reminders Toggle -->
@@ -74,7 +74,7 @@
         <Switch
           v-model="emailEnabled"
           aria-label="Email Expiry Reminders"
-          :disabled="!inAppEnabled || (!form.has_outgoing_email && !emailEnabled)"
+          :disabled="saveResource.loading || !inAppEnabled || (!form.has_outgoing_email && !emailEnabled)"
         />
       </div>
 
@@ -86,7 +86,7 @@
           type="text"
           placeholder="30, 7, 1, 0"
           description="Comma-separated days before expiry (e.g. 30, 7, 1, 0 for 1 month, 1 week, 1 day, and expiry day)."
-          :disabled="!inAppEnabled"
+          :disabled="saveResource.loading || !inAppEnabled"
         />
       </div>
 
