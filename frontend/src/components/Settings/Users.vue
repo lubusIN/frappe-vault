@@ -21,7 +21,7 @@
             {
               label: 'Invite New User',
               icon: 'lucide-mail',
-              onClick: () => emit('navigateTo', 'Invite Users'),
+              onClick: () => emit('navigateTo', 'Invite User'),
             }
           ]"
           :button="{

@@ -265,3 +265,49 @@ class TestExpiryReminders(FrappeTestCase):
         settings.enable_expiry_reminder_emails = 1
         with self.assertRaises(frappe.ValidationError):
             settings.save(ignore_permissions=True)
+
+    @patch("frappe_vault.vault.doctype.vault_settings.vault_settings.has_outgoing_email_account")
+    def test_enabling_emails_succeeds_when_outgoing_email_account_exists(self, mock_has_email):
+        mock_has_email.return_value = True
+        settings = frappe.get_single("Vault Settings")
+        settings.disable_expiry_reminders = 0
+        settings.enable_expiry_reminder_emails = 1
+        settings.save(ignore_permissions=True)
+        self.assertEqual(
+            frappe.db.get_single_value("Vault Settings", "enable_expiry_reminder_emails"),
+            1,
+        )
+
+    @patch("frappe_vault.background_jobs.password_expiry.frappe.sendmail")
+    def test_email_failure_retries_without_duplicate_in_app_notification(self, mock_sendmail):
+        share_secret(
+            shared_name=self.secret["name"],
+            shared_doctype="Vault Secret",
+            share_type="User",
+            user="expiry_direct@example.com",
+            permission_level="View Only",
+        )
+
+        # First run: email fails -> in-app created, milestone NOT marked sent
+        mock_sendmail.side_effect = RuntimeError("SMTP temporarily unavailable")
+        check_secret_expiry_reminders()
+        self.assertIsNone(
+            frappe.db.get_value("Vault Secret", self.secret["name"], "expiry_reminder_sent_for")
+        )
+        notif_filter = {
+            "document_name": self.secret["name"],
+            "for_user": "expiry_direct@example.com",
+            "subject": ["like", "Vault Secret Expir%"],
+        }
+        notif_count_after_fail = frappe.db.count("Notification Log", notif_filter)
+        self.assertEqual(notif_count_after_fail, 1)
+
+        # Second run: email succeeds -> milestone marked sent, in-app NOT duplicated
+        mock_sendmail.side_effect = None
+        check_secret_expiry_reminders()
+        self.assertEqual(
+            str(frappe.db.get_value("Vault Secret", self.secret["name"], "expiry_reminder_sent_for")),
+            self.exp_date,
+        )
+        notif_count_after_retry = frappe.db.count("Notification Log", notif_filter)
+        self.assertEqual(notif_count_after_retry, 1)

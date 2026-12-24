@@ -200,7 +200,22 @@ def _send_expiry_reminder(
         email_recipients = [u for u in recipients if "@" in u]
         if email_recipients:
             try:
+                from frappe.utils import formataddr
+
+                account = frappe.db.get_value(
+                    "Email Account",
+                    {"default_outgoing": 1, "enable_outgoing": 1},
+                    ["name", "email_id"],
+                    as_dict=True,
+                ) or frappe.db.get_value(
+                    "Email Account",
+                    {"enable_outgoing": 1},
+                    ["name", "email_id"],
+                    as_dict=True,
+                )
+                sender = formataddr((account.name, account.email_id)) if account else None
                 frappe.sendmail(
+                    sender=sender,
                     recipients=email_recipients,
                     subject=subject,
                     message=message,

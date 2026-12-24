@@ -73,7 +73,9 @@ test.describe('Admin Settings, Expiry Reminders & Role Isolation', () => {
     await page.getByRole('tab', { name: 'Users' }).click()
     await expect(page.getByText(testUser.email).first()).toBeVisible()
 
-    await page.getByRole('tab', { name: 'Invite User' }).click()
+    // Clicking "+ New -> Invite New User" should jump to the Invite User tab
+    await page.getByRole('button', { name: 'New' }).click()
+    await page.getByText('Invite New User', { exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Send Invites' })).toBeVisible()
     await expect(page.getByText('Invite By Email', { exact: true })).toBeVisible()
     await expect(page.getByText('Invite As', { exact: true })).toBeVisible()
@@ -94,15 +96,48 @@ test.describe('Admin Settings, Expiry Reminders & Role Isolation', () => {
 
     // Ensure In-App Expiry Reminders switch is enabled before editing schedule
     const inAppSwitch = page.getByRole('switch').first()
+    const emailSwitch = page.getByRole('switch').nth(1)
     if ((await inAppSwitch.getAttribute('aria-checked')) === 'false') {
       await inAppSwitch.click()
     }
 
-    // Save Reminder Schedule directly via UI button and verify persistence
+    // When no outgoing Email Account exists, Configure Email must be visible and Email switch OFF/disabled
+    const configureBtn = page.getByRole('button', { name: 'Configure Email' })
+    const noOutgoingEmail = !originalSettings?.has_outgoing_email
+    if (noOutgoingEmail) {
+      await expect(configureBtn).toBeVisible()
+      await expect(emailSwitch).toHaveAttribute('aria-checked', 'false')
+      await expect(emailSwitch).toBeDisabled()
+    }
+
+    // Save Reminder Schedule directly via UI button
     const scheduleInput = page.getByPlaceholder('30, 7, 1, 0')
     await scheduleInput.fill('30, 14, 7, 1, 0')
     await page.getByRole('button', { name: 'Save Changes' }).click()
     await expect(page.getByText('Expiry reminder settings saved')).toBeVisible()
+
+    // Reload and confirm saved schedule persists in the UI input
+    await page.reload()
+    await page.getByRole('button', { name: /Vault Administrator/i }).click()
+    await page.getByText('Settings', { exact: true }).click()
+    await page.getByRole('tab', { name: 'Expiry Reminders' }).click()
+    await expect(page.getByPlaceholder('30, 7, 1, 0')).toHaveValue('30, 14, 7, 1, 0')
+
+    // Turning In-App reminders OFF disables Email switch and Reminder Schedule input
+    const inAppSwitchAfterReload = page.getByRole('switch').first()
+    const emailSwitchAfterReload = page.getByRole('switch').nth(1)
+    await inAppSwitchAfterReload.click()
+    await expect(emailSwitchAfterReload).toBeDisabled()
+    await expect(page.getByPlaceholder('30, 7, 1, 0')).toBeDisabled()
+    // Toggle back ON for clean state
+    await inAppSwitchAfterReload.click()
+    await expect(page.getByPlaceholder('30, 7, 1, 0')).toBeEnabled()
+
+    // Configure Email button jumps straight to Accounts tab
+    if (noOutgoingEmail) {
+      await page.getByRole('button', { name: 'Configure Email' }).click()
+      await expect(page.getByRole('heading', { name: 'Email Accounts', exact: true })).toBeVisible()
+    }
   })
 
   test('Vault Admin can update expiry reminder settings and outgoing email validation is enforced', async ({ page }) => {
