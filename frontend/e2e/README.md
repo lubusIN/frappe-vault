@@ -18,11 +18,11 @@
    - Test suites:
      - `auth.setup.js` — Authenticates via `/api/method/login` and saves session state (`e2e/.auth/admin.json`).
      - `01-navigation.spec.js` — Sidebar routes & mobile viewport layout.
-     - `02-secrets-totp.spec.js` — Secret lifecycle, password reveal, and TOTP 6-digit code generation.
-     - `03-security-boundaries.spec.js` — Guest & `Vault User` security checks (TOTP masking, REST privilege escalation blocks).
-     - `04-folders.spec.js` — Root & nested folder creation, secret placement, and reparenting.
+     - `02-secrets-crud.spec.js` — Full CRUD across all 8 secret types (`Password`, `API Key`, `Credit Card`, `Database`, `SSH Key`, `Media`, `Note`, `Other`) and every field, bookmark/unbookmark, password reveal preserving TOTP & 6-digit code modal, expiry date badge lifecycle, and Notifications panel.
+     - `03-security-boundaries.spec.js` — Guest & `Vault User` security boundaries (TOTP masking, REST privilege escalation blocks, demo/log cleanup blocks, OTL revocation on `unshare()`, scoped `get_user_info` & `total_secrets`, bad input handling, invalid invitation key rejection).
+     - `04-folders.spec.js` — 3-level nested folder tree (root → subfolder → sub-inner subfolder), rename, secret placement, cascade share & revoke, reparenting across roots, and delete modes (keep secrets vs delete secrets).
      - `05-sharing-permissions.spec.js` — Admin → User A → User B sharing matrix (`View Only`, `Edit` preserving TOTP, `Full Control`, and `Revoke`).
-     - `06-admin-settings.spec.js` — Vault Admin vs standard `Vault User` route isolation.
+     - `06-admin-settings.spec.js` — Admin vs `Vault User` route isolation, Settings modal tabs, Expiry Reminders settings (get/update, outgoing email validation, non-admin API & tab blocking).
 
 ## Running Playwright E2E
 

@@ -194,44 +194,103 @@ def unshare(share_name: str) -> dict:
             except Exception:
                 pass
 
-    if doc.share_type == "Role" and doc.frappe_role:
-        # Revoke the role shares
-        _revoke_and_log(
-            {
-                "shared_doctype": doc.shared_doctype,
-                "shared_name": doc.shared_name,
-                "share_type": "Role",
-                "frappe_role": doc.frappe_role,
-                "is_revoked": 0,
-            }
-        )
+    def _revoke_one_time_links(users, include_descendants=False):
+        if not users:
+            return
+        if doc.shared_doctype == "Vault Secret":
+            secret_names = [doc.shared_name]
+        elif doc.shared_doctype == "Vault Folder":
+            folder_names = [doc.shared_name]
+            if include_descendants:
+                from frappe.utils.nestedset import get_descendants_of
 
+                folder_names.extend(get_descendants_of("Vault Folder", doc.shared_name))
+            secret_names = frappe.get_all(
+                "Vault Secret", filters={"folder": ["in", folder_names]}, pluck="name"
+            )
+        else:
+            return
+
+        if not secret_names:
+            return
+
+        active_links = frappe.get_all(
+            "Vault One Time Link",
+            filters={
+                "secret": ["in", secret_names],
+                "created_by": ["in", list(users)],
+                "is_consumed": 0,
+            },
+            fields=["name", "secret", "created_by"],
+        )
+        for link in active_links:
+            if not frappe.has_permission("Vault Secret", "read", link.secret, user=link.created_by):
+                frappe.db.set_value("Vault One Time Link", link.name, "is_consumed", 1)
+
+    if doc.share_type == "Role" and doc.frappe_role:
         role_users = set(
             frappe.get_all(
                 "Has Role", filters={"role": doc.frappe_role, "parenttype": "User"}, pluck="parent"
             )
         )
-        if role_users:
-            # Revoke member overrides
-            _revoke_and_log(
-                {
-                    "shared_doctype": doc.shared_doctype,
-                    "shared_name": doc.shared_name,
-                    "user": ["in", list(role_users)],
-                    "is_role_override": 1,
-                    "is_revoked": 0,
-                }
+        role_filters = {
+            "shared_doctype": doc.shared_doctype,
+            "shared_name": doc.shared_name,
+            "share_type": "Role",
+            "frappe_role": doc.frappe_role,
+            "is_revoked": 0,
+        }
+        any_cascade = bool(doc.cascade_permissions) or bool(
+            frappe.get_all(
+                "Vault Share",
+                filters={**role_filters, "cascade_permissions": 1},
+                limit=1,
+                pluck="name",
             )
-    elif doc.share_type == "User":
-        _revoke_and_log(
-            {
+        )
+        override_filters = None
+        if role_users:
+            override_filters = {
                 "shared_doctype": doc.shared_doctype,
                 "shared_name": doc.shared_name,
-                "share_type": "User",
-                "user": doc.user,
+                "user": ["in", list(role_users)],
+                "is_role_override": 1,
                 "is_revoked": 0,
             }
+            if not any_cascade:
+                any_cascade = bool(
+                    frappe.get_all(
+                        "Vault Share",
+                        filters={**override_filters, "cascade_permissions": 1},
+                        limit=1,
+                        pluck="name",
+                    )
+                )
+
+        # Revoke the role shares
+        _revoke_and_log(role_filters)
+        if role_users and override_filters:
+            # Revoke member overrides
+            _revoke_and_log(override_filters)
+            _revoke_one_time_links(role_users, include_descendants=any_cascade)
+    elif doc.share_type == "User":
+        user_filters = {
+            "shared_doctype": doc.shared_doctype,
+            "shared_name": doc.shared_name,
+            "share_type": "User",
+            "user": doc.user,
+            "is_revoked": 0,
+        }
+        any_cascade = bool(doc.cascade_permissions) or bool(
+            frappe.get_all(
+                "Vault Share",
+                filters={**user_filters, "cascade_permissions": 1},
+                limit=1,
+                pluck="name",
+            )
         )
+        _revoke_and_log(user_filters)
+        _revoke_one_time_links([doc.user], include_descendants=any_cascade)
 
     # Log the activity
 
@@ -938,8 +997,9 @@ def create_one_time_link(
     """Create a one-time shareable link for a secret."""
     if not frappe.has_permission("Vault Secret", "read", secret_name):
         frappe.throw(_("Not permitted"), frappe.PermissionError)
-    if not frappe.has_permission("Vault One Time Link", "create"):
-        frappe.throw(_("You don't have permission to create links"), frappe.PermissionError)
+
+    expiry_hours = max(1, min(int(expiry_hours or 24), 720))
+    max_views = max(1, min(int(max_views or 1), 100))
 
     doc = frappe.get_doc(
         {
@@ -1007,10 +1067,25 @@ def consume_one_time_link(token: str, passphrase: str = None) -> dict:
         if not hmac.compare_digest(passphrase.encode("utf-8"), stored_passphrase.encode("utf-8")):
             frappe.throw(_("Invalid passphrase"))
 
+    # Re-check creator's access at consumption time to close any race with concurrent unshare()
+    from frappe_vault.utils.permissions import get_effective_user_permission
+
+    creator_perm = 4
+    if link.created_by:
+        creator_perm = get_effective_user_permission("Vault Secret", link.secret, user=link.created_by)
+        if creator_perm < 1:
+            link.db_set("is_consumed", 1)
+            # Persist invalidation before throwing so the exception rollback cannot re-enable the token
+            frappe.db.commit()  # nosemgrep
+            frappe.throw(_("This link has expired or been consumed"))
+
     # Get secret data
     from frappe_vault.utils.encryption import get_decrypted_secret_data
 
     secret = frappe.get_doc("Vault Secret", link.secret)
+    decrypted = get_decrypted_secret_data(link.secret, ignore_permissions=True)
+    if creator_perm < 3 and isinstance(decrypted, dict) and "totp_secret" in decrypted:
+        decrypted["totp_secret"] = None
 
     result = {
         "title": secret.title,
@@ -1019,7 +1094,7 @@ def consume_one_time_link(token: str, passphrase: str = None) -> dict:
         "username": secret.username,
         "email": secret.email,
         "notes": secret.notes,
-        "decrypted": get_decrypted_secret_data(link.secret, ignore_permissions=True),
+        "decrypted": decrypted,
     }
 
     # Consume the link

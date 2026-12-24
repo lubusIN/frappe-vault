@@ -44,6 +44,14 @@
           </div>
         </div>
 
+        <!-- Expiry Date -->
+        <div class="flex items-center justify-between gap-3 text-sm">
+          <label for="edit-secret-expires-on" class="w-28 shrink-0 text-ink-gray-5 font-normal">Expires On</label>
+          <div class="flex-1 min-w-0">
+            <FormControl id="edit-secret-expires-on" v-model="editForm.expires_on" type="date" class="w-full text-sm" />
+          </div>
+        </div>
+
         <div class="w-full border-t border-outline-gray-1 my-2" />
 
         <!-- Dynamic type inputs -->
@@ -143,6 +151,22 @@
           <span class="w-28 shrink-0 text-ink-gray-5 font-normal">Folder</span>
           <span class="min-w-0 flex-1 text-right font-medium text-ink-gray-9 truncate">
             {{ getFolderName(secretData.folder) || '—' }}
+          </span>
+        </div>
+
+        <!-- Expiry Date -->
+        <div v-if="secretData.expires_on" class="flex items-center justify-between py-1 text-sm">
+          <span class="w-28 shrink-0 text-ink-gray-5 font-normal">Expires On</span>
+          <span class="min-w-0 flex-1 flex items-center justify-end gap-2 font-medium text-ink-gray-9">
+            <Badge
+              v-if="expiryStatus"
+              variant="subtle"
+              size="sm"
+              :theme="expiryStatus.theme"
+            >
+              {{ expiryStatus.label }}
+            </Badge>
+            <span class="font-mono text-xs">{{ secretData.expires_on }}</span>
           </span>
         </div>
 
@@ -290,12 +314,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
   Button,
   TextInput,
   FormControl,
   Dialog,
+  Badge,
   toast,
   Combobox
 } from 'frappe-ui'
@@ -396,6 +421,66 @@ const editForm = reactive({
   db_password: '',
   ssh_private_key: '',
   attachment: '',
+  expires_on: '',
+})
+
+function getLocalDateString() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+const currentDateStr = ref(getLocalDateString())
+let midnightTimer = null
+
+function refreshCurrentDate() {
+  currentDateStr.value = getLocalDateString()
+  scheduleMidnightRefresh()
+}
+
+function scheduleMidnightRefresh() {
+  if (midnightTimer) {
+    clearTimeout(midnightTimer)
+    midnightTimer = null
+  }
+  const now = new Date()
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const delay = Math.max(nextMidnight.getTime() - now.getTime() + 1000, 1000)
+  midnightTimer = setTimeout(refreshCurrentDate, delay)
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    refreshCurrentDate()
+  }
+}
+
+onMounted(() => {
+  refreshCurrentDate()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  if (midnightTimer) {
+    clearTimeout(midnightTimer)
+    midnightTimer = null
+  }
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+
+const expiryStatus = computed(() => {
+  const raw = props.secretData?.expires_on
+  if (!raw) return null
+  const diffDays = Math.round((new Date(`${raw}T00:00:00`) - new Date(`${currentDateStr.value}T00:00:00`)) / 86400000)
+  if (diffDays < 0) {
+    return { label: 'Expired', theme: 'red' }
+  }
+  if (diffDays <= 30) {
+    return {
+      label: diffDays === 0 ? 'Expires today' : `In ${diffDays}d`,
+      theme: 'orange',
+    }
+  }
+  return null
 })
 
 const decryptedData = computed(() => decryptResource.data?.decrypted)
@@ -496,6 +581,7 @@ async function toggleEditMode() {
     editForm.username = sd.username || ''
     editForm.email = sd.email || ''
     editForm.notes = sd.notes || ''
+    editForm.expires_on = sd.expires_on || ''
 
     editForm.password = dd.password || ''
     editForm.totp_secret = dd.totp_secret || ''
@@ -615,6 +701,7 @@ async function handleSave() {
       folder: editForm.folder,
       notes: editForm.notes,
       url: editForm.url,
+      expires_on: editForm.expires_on || '',
     }
 
     if (editForm.secret_type === 'Password') {

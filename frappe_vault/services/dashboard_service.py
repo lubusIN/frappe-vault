@@ -99,7 +99,7 @@ def get_total_secrets(
     prev_from_date = str(add_days(from_date, -diff))
 
     curr_count = len(
-        frappe.get_all(
+        frappe.get_list(
             "Vault Secret",
             filters={"creation": ["between", [f"{from_date} 00:00:00", f"{to_date} 23:59:59"]]},
             limit=0,
@@ -107,7 +107,7 @@ def get_total_secrets(
     )
 
     prev_count = len(
-        frappe.get_all(
+        frappe.get_list(
             "Vault Secret",
             filters={"creation": ["between", [f"{prev_from_date} 00:00:00", f"{from_date} 00:00:00"]]},
             limit=0,

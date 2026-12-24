@@ -3,3 +3,4 @@
 # Format: <module>.<path>.<patch_function>
 
 frappe_vault.patches.rebuild_folder_tree
+frappe_vault.patches.hash_pending_invitation_keys

@@ -13,6 +13,10 @@
   "require_digits",
   "require_special",
   "max_password_age_days",
+  "disable_expiry_reminders",
+  "enable_expiry_reminder_emails",
+  "expiry_reminder_days",
+  "expiry_reminder_schedule",
   "prevent_reuse_count",
   "log_retention_days"
  ],
@@ -69,6 +73,35 @@
    "label": "Password Expiry Threshold (days)"
   },
   {
+   "default": "0",
+   "description": "Disable multi-stage email and in-app reminders for secrets with an Expiry Date.",
+   "fieldname": "disable_expiry_reminders",
+   "fieldtype": "Check",
+   "label": "Disable Expiry Reminders"
+  },
+  {
+   "default": "0",
+   "description": "Send expiry reminder emails in addition to in-app notifications. Requires an enabled outgoing Email Account.",
+   "fieldname": "enable_expiry_reminder_emails",
+   "fieldtype": "Check",
+   "label": "Enable Expiry Reminder Emails"
+  },
+  {
+   "default": "30",
+   "description": "Fallback days before expiry if Expiry Reminder Schedule is empty.",
+   "fieldname": "expiry_reminder_days",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Expiry Reminder (days before expiry)"
+  },
+  {
+   "default": "30, 7, 1, 0",
+   "description": "Comma-separated days before expiry to send reminders (e.g. 30, 7, 1, 0 for 30 days, 1 week, 1 day, and expiry day).",
+   "fieldname": "expiry_reminder_schedule",
+   "fieldtype": "Data",
+   "label": "Expiry Reminder Schedule"
+  },
+  {
    "default": "3",
    "fieldname": "prevent_reuse_count",
    "fieldtype": "Int",
@@ -85,7 +118,7 @@
  "is_submittable": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-05-13 10:00:00.000000",
+ "modified": "2026-12-24 15:45:00.000000",
  "modified_by": "Administrator",
  "module": "Vault",
  "name": "Vault Settings",

@@ -77,6 +77,7 @@ import ProfileSettings from './Settings/Profile/ProfileSettings.vue'
 import PreferencesSettings from './Settings/Preferences/PreferencesSettings.vue'
 import EmailAccountList from './Settings/Email/EmailAccountList.vue'
 import EmailTemplateList from './Settings/Email/EmailTemplateList.vue'
+import ExpiryRemindersSettings from './Settings/ExpiryRemindersSettings.vue'
 import UsersSettings from './Settings/Users.vue'
 import InviteUsers from './Settings/InviteUsers.vue'
 
@@ -143,6 +144,11 @@ const tabs = computed(() => {
           label: 'Templates',
           icon: 'lucide-layout-template',
           component: markRaw(EmailTemplateList),
+        },
+        {
+          label: 'Expiry Reminders',
+          icon: 'lucide-bell-ring',
+          component: markRaw(ExpiryRemindersSettings),
         }
       ]
     }
@@ -150,7 +156,10 @@ const tabs = computed(() => {
 
   const user = window.frappe?.session?.user || window.frappe?.boot?.user?.name || ''
   const roles = window.frappe?.user_roles || window.frappe?.boot?.user?.roles || []
-  const isAdmin = user === 'Administrator' || roles.includes('Vault Admin')
+  const isAdmin =
+    user === 'Administrator' ||
+    roles.includes('Vault Admin') ||
+    roles.includes('System Manager')
 
   if (!isAdmin) {
     return allTabs.filter(tab => tab.label === 'User Configuration')

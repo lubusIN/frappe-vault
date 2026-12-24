@@ -213,3 +213,95 @@ class TestSecurityExploits(FrappeTestCase):
         frappe.set_user("Administrator")
         frappe.db.delete("Vault Share", {"shared_name": secret_with_totp["name"]})
         frappe.delete_doc("Vault Secret", secret_with_totp["name"], ignore_permissions=True)
+
+    def test_unshare_revokes_one_time_links(self):
+        """Verify revoking a user's share marks their active one-time links as consumed."""
+        from frappe_vault.services.sharing_service import create_one_time_link, share_secret, unshare
+
+        frappe.set_user("Administrator")
+        share = share_secret(
+            shared_name=self.secret.get("name"),
+            shared_doctype="Vault Secret",
+            share_type="User",
+            user="test_hacker@example.com",
+            permission_level="View Only",
+        )
+
+        frappe.set_user("test_hacker@example.com")
+        link = create_one_time_link(self.secret.get("name"), max_views=5)
+        self.assertEqual(frappe.db.get_value("Vault One Time Link", link["name"], "is_consumed"), 0)
+
+        frappe.set_user("Administrator")
+        unshare(share["name"])
+
+        self.assertEqual(frappe.db.get_value("Vault One Time Link", link["name"], "is_consumed"), 1)
+        frappe.db.delete("Vault One Time Link", {"name": link["name"]})
+
+    def test_invitation_key_stored_hashed(self):
+        """Verify Vault Invitation stores SHA-256 hash of key instead of plaintext."""
+        from frappe_vault.vault.doctype.vault_invitation.vault_invitation import hash_invitation_key
+
+        frappe.set_user("Administrator")
+        doc = frappe.get_doc(
+            {
+                "doctype": "Vault Invitation",
+                "email": "hashed_invite_test@example.com",
+                "role": "Vault User",
+            }
+        )
+        doc.before_insert()
+        self.assertTrue(hasattr(doc, "_raw_key"))
+        self.assertNotEqual(doc.key, doc._raw_key)
+        self.assertEqual(doc.key, hash_invitation_key(doc._raw_key))
+
+    def test_get_user_info_scoped_for_vault_user(self):
+        """Verify standard Vault Users cannot fetch non-Vault users or user_type."""
+        from frappe_vault.api.session import get_user_info
+
+        frappe.set_user("Administrator")
+        non_vault_email = "non_vault_info_test@example.com"
+        if not frappe.db.exists("User", non_vault_email):
+            frappe.get_doc(
+                {
+                    "doctype": "User",
+                    "email": non_vault_email,
+                    "first_name": "Non Vault",
+                    "enabled": 1,
+                }
+            ).insert(ignore_permissions=True)
+
+        frappe.set_user("test_hacker@example.com")
+        res = get_user_info(["test_hacker@example.com", non_vault_email])
+        returned_names = [u["name"] for u in res]
+        self.assertIn("test_hacker@example.com", returned_names)
+        self.assertNotIn(non_vault_email, returned_names)
+        for u in res:
+            self.assertNotIn("user_type", u)
+
+        frappe.set_user("Administrator")
+        frappe.delete_doc("User", non_vault_email, ignore_permissions=True, force=True)
+
+    def test_get_total_secrets_scoped_for_vault_user(self):
+        """Verify get_total_secrets period count does not leak other users' secret creation counts."""
+        from frappe.utils import add_days, today
+
+        from frappe_vault.services.dashboard_service import get_total_secrets
+
+        from_date = str(add_days(today(), -7))
+        to_date = str(today())
+
+        frappe.set_user("test_hacker@example.com")
+        before = get_total_secrets(from_date=from_date, to_date=to_date)
+
+        frappe.set_user("Administrator")
+        other_secret = create_secret(
+            {"title": "Admin Private Period Secret", "secret_type": "Password", "password": "secret"}
+        )
+
+        frappe.set_user("test_hacker@example.com")
+        after = get_total_secrets(from_date=from_date, to_date=to_date)
+        self.assertEqual(after.get("value"), before.get("value"))
+        self.assertEqual(after.get("tooltip"), before.get("tooltip"))
+
+        frappe.set_user("Administrator")
+        frappe.delete_doc("Vault Secret", other_secret["name"], ignore_permissions=True)

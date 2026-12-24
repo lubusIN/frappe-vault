@@ -119,16 +119,41 @@ def get_users(include_all: bool = False):
 
 @frappe.whitelist()
 def get_user_info(users: str | list):
-    get_session_role_flags()
+    session_roles = get_session_role_flags()
 
     if isinstance(users, str):
         users = frappe.parse_json(users)
-    if not users:
+    if not isinstance(users, list | tuple):
+        return []
+
+    requested = [u for u in users if isinstance(u, str)][:200]
+    if not requested:
+        return []
+    if session_roles["is_vault_admin"]:
+        return frappe.get_all(
+            "User",
+            filters={"name": ["in", requested]},
+            fields=["name", "email", "full_name", "user_image", "user_type"],
+            ignore_permissions=True,
+        )
+
+    vault_user_names = set(
+        frappe.get_all(
+            "Has Role",
+            filters={"parenttype": "User", "role": ["in", VAULT_ALLOWED_ROLES]},
+            pluck="parent",
+            distinct=True,
+            ignore_permissions=True,
+        )
+    )
+    vault_user_names.add(frappe.session.user)
+    allowed = [u for u in requested if u in vault_user_names]
+    if not allowed:
         return []
 
     return frappe.get_all(
         "User",
-        filters={"name": ["in", list(users)[:200]]},
-        fields=["name", "email", "full_name", "user_image", "user_type"],
+        filters={"name": ["in", allowed]},
+        fields=["name", "email", "full_name", "user_image"],
         ignore_permissions=True,
     )

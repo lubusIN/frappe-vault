@@ -104,4 +104,5 @@ class VaultOneTimeLink(Document):
         if hasattr(frappe, "request") and frappe.request:
             self.last_user_agent = frappe.request.headers.get("User-Agent", "")[:500]
 
+        self.flags.ignore_validate = True
         self.save(ignore_permissions=True)

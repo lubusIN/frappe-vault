@@ -1,8 +1,15 @@
+import hashlib
 import re
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
+
+
+def hash_invitation_key(raw_key: str) -> str:
+    """Return the SHA-256 hex digest for an invitation key."""
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
 
 PROSE_COLORS = {
     "red": "#dc2626",
@@ -47,7 +54,9 @@ class VaultInvitation(Document):
                 if "System Manager" in target_roles:
                     frappe.throw(_("Cannot invite an existing System Manager"), frappe.PermissionError)
 
-        self.key = frappe.generate_hash(length=32)
+        raw_key = frappe.generate_hash(length=32)
+        self._raw_key = raw_key
+        self.key = hash_invitation_key(raw_key)
         self.invited_by = frappe.session.user
         self.status = "Pending"
 
@@ -55,8 +64,13 @@ class VaultInvitation(Document):
         self.invite_via_email()
 
     def invite_via_email(self):
+        raw_key = getattr(self, "_raw_key", None)
+        if not raw_key:
+            raw_key = frappe.generate_hash(length=32)
+            self.db_set("key", hash_invitation_key(raw_key))
+
         invite_link = _strip_dev_port(
-            frappe.utils.get_url(f"/api/method/frappe_vault.api.user.accept_invitation?key={self.key}")
+            frappe.utils.get_url(f"/api/method/frappe_vault.api.user.accept_invitation?key={raw_key}")
         )
 
         if frappe.local.dev_server:

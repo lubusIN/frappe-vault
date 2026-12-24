@@ -24,6 +24,8 @@ class VaultSecret(Document):
 
     def validate_totp_secret(self):
         """Ensure the provided TOTP secret is a valid Base32 string and auto-pad if needed."""
+        if not self.is_new() and not self.has_value_changed("totp_secret"):
+            return
         totp_secret_val = getattr(self, "totp_secret", None)
         if totp_secret_val and totp_secret_val != "*****":
             import re

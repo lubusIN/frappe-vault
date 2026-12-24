@@ -10,7 +10,10 @@ def accept_invitation(key: str | None = None):
     if not key or not isinstance(key, str):
         frappe.throw(_("Invalid or expired key"))
 
-    result = frappe.db.get_all("Vault Invitation", filters={"key": key}, pluck="name")
+    from frappe_vault.vault.doctype.vault_invitation.vault_invitation import hash_invitation_key
+
+    key_hash = hash_invitation_key(key)
+    result = frappe.db.get_all("Vault Invitation", filters={"key": key_hash}, pluck="name")
     if not result:
         frappe.throw(_("Invalid or expired key"))
     invitation = frappe.get_doc("Vault Invitation", result[0])
