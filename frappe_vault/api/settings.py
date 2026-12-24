@@ -4,7 +4,10 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
-from frappe_vault.vault.doctype.vault_settings.vault_settings import has_outgoing_email_account
+from frappe_vault.vault.doctype.vault_settings.vault_settings import (
+    has_outgoing_email_account,
+    parse_schedule_tokens,
+)
 
 
 def _require_admin():
@@ -39,12 +42,8 @@ def update_expiry_reminder_settings(
     if not isinstance(expiry_reminder_schedule, str):
         frappe.throw(_("Invalid reminder schedule format."))
 
-    cleaned_parts = []
-    for part in expiry_reminder_schedule.split(","):
-        part = part.strip()
-        if part.isdigit():
-            cleaned_parts.append(str(int(part)))
-    normalized_schedule = ", ".join(dict.fromkeys(cleaned_parts)) or "30, 7, 1, 0"
+    parsed = parse_schedule_tokens(expiry_reminder_schedule)
+    normalized_schedule = ", ".join(str(d) for d in parsed) or "30, 7, 1, 0"
 
     disable_reminders = 1 if cint(disable_expiry_reminders) else 0
     enable_emails = 1 if cint(enable_expiry_reminder_emails) else 0

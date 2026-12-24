@@ -254,7 +254,12 @@ class TestExpiryReminders(FrappeTestCase):
         self.assertTrue(
             frappe.db.exists(
                 "Notification Log",
-                {"document_name": self.secret["name"], "for_user": "expiry_direct@example.com"},
+                {
+                    "document_name": self.secret["name"],
+                    "for_user": "expiry_direct@example.com",
+                    "type": "Alert",
+                    "subject": ["like", "Vault Secret Expir%"],
+                },
             )
         )
 

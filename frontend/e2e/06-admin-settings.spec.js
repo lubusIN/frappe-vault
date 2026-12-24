@@ -54,7 +54,7 @@ test.describe('Admin Settings, Expiry Reminders & Role Isolation', () => {
     await expect(page).toHaveURL(/\/vault\/audit/)
 
     await page.goto('/vault')
-    await page.getByRole('button', { name: /Vault Administrator/i }).click()
+    await page.locator('nav').getByRole('button').first().click()
     await page.getByText('Settings', { exact: true }).click()
 
     await expect(page.getByText('Users')).toBeVisible()
@@ -118,7 +118,7 @@ test.describe('Admin Settings, Expiry Reminders & Role Isolation', () => {
 
     // Reload and confirm saved schedule persists in the UI input
     await page.reload()
-    await page.getByRole('button', { name: /Vault Administrator/i }).click()
+    await page.locator('nav').getByRole('button').first().click()
     await page.getByText('Settings', { exact: true }).click()
     await page.getByRole('tab', { name: 'Expiry Reminders' }).click()
     await expect(page.getByPlaceholder('30, 7, 1, 0')).toHaveValue('30, 14, 7, 1, 0')

@@ -132,6 +132,7 @@ def _send_expiry_reminder(
     days_remaining: int,
     send_in_app: bool = True,
     send_email: bool = True,
+    milestone: int | None = None,
 ) -> dict:
     """Send in-app notification and email reminder for a secret nearing expiry.
 
@@ -164,6 +165,14 @@ def _send_expiry_reminder(
         escape_html(secret_url),
     )
 
+    dedup_marker = (
+        f"<!-- expiry:{secret_doc.expires_on}:m{milestone if milestone is not None else days_remaining} -->"
+    )
+    notification_content = f"{message}\n{dedup_marker}"
+
+    dedup_marker = f"<!-- expiry:{secret_doc.expires_on}:m{milestone if milestone is not None else days_remaining} -->"
+    notification_content = f"{message}\n{dedup_marker}"
+
     in_app_ok = True
     if send_in_app:
         for user in recipients:
@@ -173,7 +182,7 @@ def _send_expiry_reminder(
                     "document_type": "Vault Secret",
                     "document_name": secret_doc.name,
                     "for_user": user,
-                    "subject": subject,
+                    "email_content": ["like", f"%{dedup_marker}%"],
                 },
             ):
                 continue
@@ -182,13 +191,19 @@ def _send_expiry_reminder(
                     {
                         "doctype": "Notification Log",
                         "subject": subject,
-                        "email_content": message,
+                        "email_content": notification_content,
                         "for_user": user,
                         "type": "Alert",
                         "document_type": "Vault Secret",
                         "document_name": secret_doc.name,
                     }
                 ).insert(ignore_permissions=True)
+                frappe.publish_realtime(
+                    "vault_notification",
+                    {"for_user": user},
+                    user=user,
+                    after_commit=True,
+                )
             except Exception as e:
                 in_app_ok = False
                 frappe.log_error(
@@ -196,7 +211,11 @@ def _send_expiry_reminder(
                 )
 
     email_ok = True
-    if send_email and cint(frappe.db.get_single_value("Vault Settings", "enable_expiry_reminder_emails")):
+    if (
+        in_app_ok
+        and send_email
+        and cint(frappe.db.get_single_value("Vault Settings", "enable_expiry_reminder_emails"))
+    ):
         email_recipients = [u for u in recipients if "@" in u]
         if email_recipients:
             try:
@@ -230,20 +249,31 @@ def _send_expiry_reminder(
 
 def parse_reminder_milestones() -> list[int]:
     """Return sorted descending list of reminder milestone days before expiry (e.g. [30, 7, 1, 0])."""
+    import re
+
+    from frappe_vault.vault.doctype.vault_settings.vault_settings import MAX_REMINDER_DAYS
+
     raw_schedule = frappe.db.get_single_value("Vault Settings", "expiry_reminder_schedule")
     milestones = set()
 
     if raw_schedule and isinstance(raw_schedule, str):
         for part in raw_schedule.split(","):
-            part = part.strip()
-            if part.isdigit():
-                milestones.add(int(part))
+            token = part.strip()
+            if not re.fullmatch(r"\d+", token):
+                continue
+            try:
+                days = int(token)
+            except ValueError:
+                continue
+            if 0 <= days <= MAX_REMINDER_DAYS:
+                milestones.add(days)
 
     if not milestones:
         fallback_days = frappe.db.get_single_value("Vault Settings", "expiry_reminder_days")
         if cint(fallback_days) > 0:
-            milestones = {cint(fallback_days), 7, 1, 0}
-            milestones = {m for m in milestones if m <= cint(fallback_days)}
+            cap = min(cint(fallback_days), MAX_REMINDER_DAYS)
+            milestones = {cap, 7, 1, 0}
+            milestones = {m for m in milestones if m <= cap}
         else:
             milestones = {30, 7, 1, 0}
 
@@ -307,7 +337,7 @@ def check_secret_expiry_reminders():
         if not recipients:
             continue
 
-        delivery = _send_expiry_reminder(secret, recipients, days_remaining)
+        delivery = _send_expiry_reminder(secret, recipients, days_remaining, milestone=target_milestone)
         if not (delivery.get("in_app_ok") and delivery.get("email_ok")):
             continue
 

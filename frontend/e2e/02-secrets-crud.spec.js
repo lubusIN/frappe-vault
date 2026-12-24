@@ -301,7 +301,7 @@ test.describe('Secrets CRUD (All Types, All Fields, Bookmark, TOTP & Expiry)', (
     await expect(page.getByText(/^\d{3}\s\d{3}$/)).toBeVisible()
   })
 
-  test('displays expiry date, updates badge lifecycle, and opens Notifications panel', async ({ page }) => {
+  test('displays expiry date, updates badge lifecycle, and opens Notifications panel', async ({ page, isMobile }) => {
     const initialExpiry = localDateOffset(10)
     const updatedExpiry = localDateOffset(45)
     const todayStr = localDateOffset(0)
@@ -345,7 +345,8 @@ test.describe('Secrets CRUD (All Types, All Fields, Bookmark, TOTP & Expiry)', (
     await expect(page.getByText(todayStr)).toBeVisible()
     await expect(page.getByText('Expires today')).toBeVisible()
 
-    // Open Notifications panel
+    // Open Notifications panel (desktop sidebar only)
+    test.skip(isMobile, 'Notifications entry is only reachable from the desktop sidebar')
     await page.getByRole('button', { name: 'Notifications' }).click()
     await expect(page.getByText(/Notifications/i).first()).toBeVisible()
   })

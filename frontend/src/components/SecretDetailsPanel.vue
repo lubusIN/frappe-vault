@@ -46,9 +46,9 @@
 
         <!-- Expiry Date -->
         <div class="flex items-center justify-between gap-3 text-sm">
-          <label class="w-28 shrink-0 text-ink-gray-5 font-normal">Expires On</label>
+          <label for="edit-secret-expires-on" class="w-28 shrink-0 text-ink-gray-5 font-normal">Expires On</label>
           <div class="flex-1 min-w-0">
-            <FormControl v-model="editForm.expires_on" type="date" class="w-full text-sm" />
+            <FormControl id="edit-secret-expires-on" v-model="editForm.expires_on" type="date" class="w-full text-sm" />
           </div>
         </div>
 

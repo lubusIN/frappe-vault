@@ -60,7 +60,7 @@
             Create Vault notifications for owners and shared users as secrets approach expiry.
           </p>
         </div>
-        <Switch v-model="inAppEnabled" />
+        <Switch v-model="inAppEnabled" aria-label="In-App Expiry Reminders" />
       </div>
 
       <!-- Email Reminders Toggle -->
@@ -73,6 +73,7 @@
         </div>
         <Switch
           v-model="emailEnabled"
+          aria-label="Email Expiry Reminders"
           :disabled="!inAppEnabled || (!form.has_outgoing_email && !emailEnabled)"
         />
       </div>
